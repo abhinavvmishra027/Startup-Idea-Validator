@@ -1,0 +1,551 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBoundedStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isStringList(val, maxItems) {
+      return val is list && val.size() <= maxItems && (val.size() == 0 || val[0] is string);
+    }
+
+    function isMapList(val, maxItems) {
+      return val is list && val.size() <= maxItems && (val.size() == 0 || val[0] is map);
+    }
+
+    function ideaExistsAfter(userId, ideaId) {
+      return isValidId(ideaId) &&
+        existsAfter(/databases/$(database)/documents/users/$(userId)/ideas/$(ideaId));
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['ownerId', 'name', 'email', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'name', 'email', 'role', 'activeIdeaId', 'createdAt', 'updatedAt']) &&
+        data.ownerId == userId &&
+        isBoundedStr(data.name, 1, 120) &&
+        isBoundedStr(data.email, 3, 200) &&
+        data.role == 'Founder' &&
+        (!('activeIdeaId' in data) || data.activeIdeaId == null || isValidId(data.activeIdeaId)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStartupIdea(data, userId, ideaId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'industry', 'problemDescription', 'targetAudience', 'proposedSolution', 'currentAlternatives', 'whyImportant', 'geographicMarket', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'ownerId', 'name', 'industry', 'problemDescription', 'targetAudience', 'proposedSolution', 'currentAlternatives', 'whyImportant', 'geographicMarket', 'createdAt', 'updatedAt']) &&
+        data.id == ideaId &&
+        data.ownerId == userId &&
+        isBoundedStr(data.name, 3, 160) &&
+        isBoundedStr(data.industry, 2, 100) &&
+        isBoundedStr(data.problemDescription, 10, 1200) &&
+        isBoundedStr(data.targetAudience, 3, 600) &&
+        isBoundedStr(data.proposedSolution, 5, 1200) &&
+        isBoundedStr(data.currentAlternatives, 0, 800) &&
+        isBoundedStr(data.whyImportant, 0, 800) &&
+        isBoundedStr(data.geographicMarket, 0, 200) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidIdeaAnalysis(data, userId, analysisId) {
+      return data.keys().hasAll(['id', 'ownerId', 'ideaId', 'engine', 'generatedAt', 'problemClarity', 'targetCustomerAnalysis', 'customerPainPoints', 'existingAlternativesAnalysis', 'proposedSolutionAssessment', 'keyAssumptions', 'potentialRisks', 'missingInformation', 'suggestedExperiments', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'ownerId', 'ideaId', 'engine', 'generatedAt', 'problemClarity', 'targetCustomerAnalysis', 'customerPainPoints', 'existingAlternativesAnalysis', 'proposedSolutionAssessment', 'keyAssumptions', 'potentialRisks', 'missingInformation', 'suggestedExperiments', 'createdAt']) &&
+        data.id == analysisId &&
+        data.ownerId == userId &&
+        isValidId(data.ideaId) &&
+        data.engine in ['demo', 'gemini'] &&
+        isBoundedStr(data.generatedAt, 10, 64) &&
+        isBoundedStr(data.problemClarity, 1, 2500) &&
+        isBoundedStr(data.targetCustomerAnalysis, 1, 2500) &&
+        isStringList(data.customerPainPoints, 15) &&
+        isBoundedStr(data.existingAlternativesAnalysis, 1, 2500) &&
+        isBoundedStr(data.proposedSolutionAssessment, 1, 2500) &&
+        isStringList(data.keyAssumptions, 20) &&
+        isStringList(data.potentialRisks, 20) &&
+        isStringList(data.missingInformation, 20) &&
+        isMapList(data.suggestedExperiments, 10) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidProblemCanvas(data, userId, ideaId) {
+      return data.keys().hasAll(['ownerId', 'ideaId', 'customerSegment', 'problemStatement', 'existingAlternatives', 'proposedSolution', 'keyAssumptions', 'expectedOutcomes', 'evidenceCollected', 'unansweredQuestions', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'ideaId', 'customerSegment', 'problemStatement', 'existingAlternatives', 'proposedSolution', 'keyAssumptions', 'expectedOutcomes', 'evidenceCollected', 'unansweredQuestions', 'updatedAt']) &&
+        data.ownerId == userId &&
+        data.ideaId == ideaId &&
+        isBoundedStr(data.customerSegment, 0, 1200) &&
+        isBoundedStr(data.problemStatement, 0, 1500) &&
+        isBoundedStr(data.existingAlternatives, 0, 1200) &&
+        isBoundedStr(data.proposedSolution, 0, 1500) &&
+        isStringList(data.keyAssumptions, 30) &&
+        isStringList(data.expectedOutcomes, 30) &&
+        isStringList(data.evidenceCollected, 50) &&
+        isStringList(data.unansweredQuestions, 30) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCompetitor(data, userId, compId) {
+      return data.keys().hasAll(['id', 'ownerId', 'ideaId', 'name', 'productDescription', 'targetCustomers', 'pricingInfo', 'strengths', 'weaknesses', 'differentiation', 'priceScore', 'focusScore', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'ownerId', 'ideaId', 'name', 'productDescription', 'targetCustomers', 'pricingInfo', 'strengths', 'weaknesses', 'differentiation', 'priceScore', 'focusScore', 'createdAt', 'updatedAt']) &&
+        data.id == compId &&
+        data.ownerId == userId &&
+        isValidId(data.ideaId) &&
+        isBoundedStr(data.name, 1, 160) &&
+        isBoundedStr(data.productDescription, 1, 800) &&
+        isBoundedStr(data.targetCustomers, 0, 400) &&
+        isBoundedStr(data.pricingInfo, 0, 300) &&
+        isBoundedStr(data.strengths, 0, 600) &&
+        isBoundedStr(data.weaknesses, 0, 600) &&
+        isBoundedStr(data.differentiation, 0, 600) &&
+        data.priceScore is number && data.priceScore >= 1 && data.priceScore <= 10 &&
+        data.focusScore is number && data.focusScore >= 1 && data.focusScore <= 10 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInterviewQuestion(data, userId, questionId) {
+      return data.keys().hasAll(['id', 'ownerId', 'ideaId', 'question', 'theme', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'ownerId', 'ideaId', 'question', 'theme', 'createdAt', 'updatedAt']) &&
+        data.id == questionId &&
+        data.ownerId == userId &&
+        isValidId(data.ideaId) &&
+        isBoundedStr(data.question, 3, 600) &&
+        data.theme in [
+          'Problem Understanding',
+          'Existing Behavior',
+          'Current Alternatives',
+          'Problem Frequency',
+          'Financial / Time Impact',
+          'Previous Attempts',
+          'Desired Improvements'
+        ] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInterviewSession(data, userId, sessionId) {
+      return data.keys().hasAll(['id', 'ownerId', 'ideaId', 'participantLabel', 'participantSegment', 'scheduledDate', 'status', 'notes', 'responses', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'ownerId', 'ideaId', 'participantLabel', 'participantSegment', 'scheduledDate', 'status', 'notes', 'responses', 'createdAt', 'updatedAt']) &&
+        data.id == sessionId &&
+        data.ownerId == userId &&
+        isValidId(data.ideaId) &&
+        isBoundedStr(data.participantLabel, 1, 160) &&
+        isBoundedStr(data.participantSegment, 0, 300) &&
+        isBoundedStr(data.scheduledDate, 0, 40) &&
+        data.status in ['Planned', 'Completed'] &&
+        isBoundedStr(data.notes, 0, 4000) &&
+        data.responses is map &&
+        data.responses.size() <= 60 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidValidationItem(data, userId, valId) {
+      return data.keys().hasAll(['id', 'ownerId', 'ideaId', 'assumption', 'hypothesis', 'evidenceRequired', 'experimentDesign', 'observations', 'results', 'confidenceLevel', 'nextActions', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'ownerId', 'ideaId', 'assumption', 'hypothesis', 'evidenceRequired', 'experimentDesign', 'observations', 'results', 'confidenceLevel', 'nextActions', 'status', 'createdAt', 'updatedAt']) &&
+        data.id == valId &&
+        data.ownerId == userId &&
+        isValidId(data.ideaId) &&
+        isBoundedStr(data.assumption, 3, 800) &&
+        isBoundedStr(data.hypothesis, 3, 800) &&
+        isBoundedStr(data.evidenceRequired, 0, 600) &&
+        isBoundedStr(data.experimentDesign, 0, 800) &&
+        isBoundedStr(data.observations, 0, 2000) &&
+        isBoundedStr(data.results, 0, 1500) &&
+        data.confidenceLevel in ['Low', 'Medium', 'High'] &&
+        isBoundedStr(data.nextActions, 0, 600) &&
+        data.status in ['Not tested', 'Testing', 'Supported by evidence', 'Challenged by evidence'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidValidationReport(data, userId, reportId) {
+      return data.keys().hasAll(['id', 'ownerId', 'ideaId', 'evidenceStrength', 'executiveSummary', 'keyFindings', 'criticalGaps', 'recommendedNextSteps', 'generatedAt', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'ownerId', 'ideaId', 'evidenceStrength', 'executiveSummary', 'keyFindings', 'criticalGaps', 'recommendedNextSteps', 'generatedAt', 'createdAt']) &&
+        data.id == reportId &&
+        data.ownerId == userId &&
+        isValidId(data.ideaId) &&
+        data.evidenceStrength in ['Early / Unverified', 'Emerging Signal', 'Mixed / Pivoting', 'Strong Signal'] &&
+        isBoundedStr(data.executiveSummary, 1, 2500) &&
+        isStringList(data.keyFindings, 15) &&
+        isStringList(data.criticalGaps, 15) &&
+        isStringList(data.recommendedNextSteps, 15) &&
+        isBoundedStr(data.generatedAt, 10, 64) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidInterviewInsightsReport(data, userId, insightId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'ideaId', 'ideaName', 'scopeLabel', 'selectedInterviewIds',
+          'filtersApplied', 'generatedAt', 'dataset', 'analysisSummary', 'methodologyNote',
+          'evidenceItems', 'recurringPainPoints', 'participantComparisons', 'segmentInsights',
+          'problemBreakdown', 'contradictions', 'sentimentBehavioralSummary',
+          'assumptionEvaluations', 'unansweredQuestions', 'recommendedNextSteps',
+          'verificationReport', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'ideaId', 'ideaName', 'scopeLabel', 'selectedInterviewIds',
+          'filtersApplied', 'generatedAt', 'dataset', 'analysisSummary', 'methodologyNote',
+          'evidenceItems', 'recurringPainPoints', 'participantComparisons', 'segmentInsights',
+          'problemBreakdown', 'contradictions', 'sentimentBehavioralSummary',
+          'assumptionEvaluations', 'unansweredQuestions', 'recommendedNextSteps',
+          'verificationReport', 'createdAt'
+        ]) &&
+        data.id == insightId &&
+        data.ownerId == userId &&
+        isValidId(data.ideaId) &&
+        isBoundedStr(data.ideaName, 1, 200) &&
+        isBoundedStr(data.scopeLabel, 1, 250) &&
+        isStringList(data.selectedInterviewIds, 100) &&
+        data.filtersApplied is map &&
+        data.filtersApplied.size() <= 10 &&
+        isBoundedStr(data.generatedAt, 10, 64) &&
+        data.dataset is map &&
+        data.dataset.size() <= 15 &&
+        isBoundedStr(data.analysisSummary, 1, 5000) &&
+        isBoundedStr(data.methodologyNote, 0, 2000) &&
+        isMapList(data.evidenceItems, 160) &&
+        isMapList(data.recurringPainPoints, 30) &&
+        isMapList(data.participantComparisons, 60) &&
+        isMapList(data.segmentInsights, 25) &&
+        data.problemBreakdown is map &&
+        data.problemBreakdown.size() <= 5 &&
+        isMapList(data.contradictions, 30) &&
+        data.sentimentBehavioralSummary is map &&
+        data.sentimentBehavioralSummary.size() <= 12 &&
+        isMapList(data.assumptionEvaluations, 40) &&
+        isStringList(data.unansweredQuestions, 30) &&
+        isMapList(data.recommendedNextSteps, 20) &&
+        data.verificationReport is map &&
+        data.verificationReport.size() <= 8 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidValidationAuditEntry(data, userId, auditId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'validationId', 'ideaId', 'previousStatus', 'newStatus',
+          'recommendedByAi', 'confirmedBy', 'confirmedAt', 'reason',
+          'supportingEvidenceIds', 'contradictoryEvidenceIds', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'validationId', 'ideaId', 'previousStatus', 'newStatus',
+          'recommendedByAi', 'confirmedBy', 'confirmedAt', 'reason',
+          'supportingEvidenceIds', 'contradictoryEvidenceIds', 'insightReportId', 'createdAt'
+        ]) &&
+        data.id == auditId &&
+        data.ownerId == userId &&
+        isValidId(data.validationId) &&
+        isValidId(data.ideaId) &&
+        data.previousStatus in ['Not tested', 'Testing', 'Supported by evidence', 'Challenged by evidence'] &&
+        data.newStatus in ['Not tested', 'Testing', 'Supported by evidence', 'Challenged by evidence'] &&
+        (data.recommendedByAi == null || data.recommendedByAi in ['Not tested', 'Testing', 'Supported by evidence', 'Challenged by evidence']) &&
+        isBoundedStr(data.confirmedBy, 1, 200) &&
+        isBoundedStr(data.confirmedAt, 10, 64) &&
+        isBoundedStr(data.reason, 0, 1000) &&
+        isStringList(data.supportingEvidenceIds, 50) &&
+        isStringList(data.contradictoryEvidenceIds, 50) &&
+        (!('insightReportId' in data) || data.insightReportId == null || isValidId(data.insightReportId)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidActivityLog(data, userId, actId) {
+      return data.keys().hasAll(['id', 'ownerId', 'action', 'module', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'ownerId', 'ideaId', 'ideaName', 'action', 'module', 'createdAt']) &&
+        data.id == actId &&
+        data.ownerId == userId &&
+        (!('ideaId' in data) || data.ideaId == null || isValidId(data.ideaId)) &&
+        (!('ideaName' in data) || data.ideaName == null || isBoundedStr(data.ideaName, 0, 160)) &&
+        isBoundedStr(data.action, 1, 300) &&
+        isBoundedStr(data.module, 1, 80) &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().email == existing().email &&
+        incoming().role == existing().role &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'activeIdeaId', 'updatedAt']);
+      allow delete: if false;
+
+      match /ideas/{ideaId} {
+        allow get: if isValidId(userId) && isValidId(ideaId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(ideaId) &&
+          isValidStartupIdea(incoming(), userId, ideaId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(ideaId) &&
+          isValidStartupIdea(incoming(), userId, ideaId) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'industry', 'problemDescription', 'targetAudience',
+            'proposedSolution', 'currentAlternatives', 'whyImportant',
+            'geographicMarket', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(ideaId) && isOwner(userId);
+      }
+
+      match /analyses/{analysisId} {
+        allow get: if isValidId(userId) && isValidId(analysisId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(analysisId) &&
+          isValidIdeaAnalysis(incoming(), userId, analysisId) &&
+          incoming().createdAt == request.time &&
+          ideaExistsAfter(userId, incoming().ideaId);
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(analysisId) && isOwner(userId);
+      }
+
+      match /canvases/{ideaId} {
+        allow get: if isValidId(userId) && isValidId(ideaId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(ideaId) &&
+          isValidProblemCanvas(incoming(), userId, ideaId) &&
+          incoming().updatedAt == request.time &&
+          ideaExistsAfter(userId, ideaId);
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(ideaId) &&
+          isValidProblemCanvas(incoming(), userId, ideaId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().ideaId == existing().ideaId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'customerSegment', 'problemStatement', 'existingAlternatives',
+            'proposedSolution', 'keyAssumptions', 'expectedOutcomes',
+            'evidenceCollected', 'unansweredQuestions', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(ideaId) && isOwner(userId);
+      }
+
+      match /canvasBackups/{ideaId} {
+        allow get: if isValidId(userId) && isValidId(ideaId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(ideaId) &&
+          isValidProblemCanvas(incoming(), userId, ideaId) &&
+          incoming().updatedAt == request.time &&
+          ideaExistsAfter(userId, ideaId);
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(ideaId) &&
+          isValidProblemCanvas(incoming(), userId, ideaId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().ideaId == existing().ideaId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'customerSegment', 'problemStatement', 'existingAlternatives',
+            'proposedSolution', 'keyAssumptions', 'expectedOutcomes',
+            'evidenceCollected', 'unansweredQuestions', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(ideaId) && isOwner(userId);
+      }
+
+      match /competitors/{competitorId} {
+        allow get: if isValidId(userId) && isValidId(competitorId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(competitorId) &&
+          isValidCompetitor(incoming(), userId, competitorId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          ideaExistsAfter(userId, incoming().ideaId);
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(competitorId) &&
+          isValidCompetitor(incoming(), userId, competitorId) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().ideaId == existing().ideaId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'productDescription', 'targetCustomers', 'pricingInfo',
+            'strengths', 'weaknesses', 'differentiation', 'priceScore',
+            'focusScore', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(competitorId) && isOwner(userId);
+      }
+
+      match /interviewQuestions/{questionId} {
+        allow get: if isValidId(userId) && isValidId(questionId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(questionId) &&
+          isValidInterviewQuestion(incoming(), userId, questionId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          ideaExistsAfter(userId, incoming().ideaId);
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(questionId) &&
+          isValidInterviewQuestion(incoming(), userId, questionId) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().ideaId == existing().ideaId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['question', 'theme', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(questionId) && isOwner(userId);
+      }
+
+      match /interviewSessions/{sessionId} {
+        allow get: if isValidId(userId) && isValidId(sessionId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(sessionId) &&
+          isValidInterviewSession(incoming(), userId, sessionId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          ideaExistsAfter(userId, incoming().ideaId);
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(sessionId) &&
+          isValidInterviewSession(incoming(), userId, sessionId) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().ideaId == existing().ideaId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'participantLabel', 'participantSegment', 'scheduledDate',
+            'status', 'notes', 'responses', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(sessionId) && isOwner(userId);
+      }
+
+      match /validations/{validationId} {
+        allow get: if isValidId(userId) && isValidId(validationId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(validationId) &&
+          isValidValidationItem(incoming(), userId, validationId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          ideaExistsAfter(userId, incoming().ideaId);
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(validationId) &&
+          isValidValidationItem(incoming(), userId, validationId) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().ideaId == existing().ideaId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'assumption', 'hypothesis', 'evidenceRequired', 'experimentDesign',
+            'observations', 'results', 'confidenceLevel', 'nextActions',
+            'status', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(validationId) && isOwner(userId);
+      }
+
+      match /reports/{reportId} {
+        allow get: if isValidId(userId) && isValidId(reportId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(reportId) &&
+          isValidValidationReport(incoming(), userId, reportId) &&
+          incoming().createdAt == request.time &&
+          ideaExistsAfter(userId, incoming().ideaId);
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(reportId) && isOwner(userId);
+      }
+
+      match /interviewInsights/{insightId} {
+        allow get: if isValidId(userId) && isValidId(insightId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(insightId) &&
+          isValidInterviewInsightsReport(incoming(), userId, insightId) &&
+          incoming().createdAt == request.time &&
+          (incoming().ideaId == 'all' || ideaExistsAfter(userId, incoming().ideaId));
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(insightId) && isOwner(userId);
+      }
+
+      match /validationAudits/{auditId} {
+        allow get: if isValidId(userId) && isValidId(auditId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(auditId) &&
+          isValidValidationAuditEntry(incoming(), userId, auditId) &&
+          incoming().createdAt == request.time &&
+          ideaExistsAfter(userId, incoming().ideaId);
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(auditId) && isOwner(userId);
+      }
+
+      match /activities/{activityId} {
+        allow get: if isValidId(userId) && isValidId(activityId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(activityId) &&
+          isValidActivityLog(incoming(), userId, activityId) &&
+          incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(activityId) && isOwner(userId);
+      }
+    }
+  }
+}

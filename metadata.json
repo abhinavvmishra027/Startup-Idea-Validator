@@ -1,0 +1,8 @@
+{
+  "name": "Remix Remix Startup Idea Validator",
+  "description": "Turn startup ideas into structured validation plans. Built for student founders and entrepreneurship mentors to craft problem canvases, map risky assumptions, plan open-ended customer interviews, and run experiments.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
